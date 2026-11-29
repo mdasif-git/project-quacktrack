@@ -72,6 +72,3 @@ dg-fin-tracker/.tmp*
 
 # Jupyter files
 *.ipynb
-
-#Streamlit
-secrets.toml

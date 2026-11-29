@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpendWise — Personal Expense Intelligence</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Tailwind Custom Configuration -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          boxShadow: {
+            '2xs': '0 1px 2px 0 rgba(0, 0, 0, 0.03)',
+            'xs': '0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.03)',
+            'subtle': '0 4px 6px -1px rgba(0, 0, 0, 0.03), 0 2px 4px -1px rgba(0, 0, 0, 0.02)'
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- External Stylesheet -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 bg-[#0F172A] text-white px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 hidden items-center gap-2 text-xs font-mono transition-opacity">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+    <span id="toastMsg">Action completed</span>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SCREEN 1: LOGIN (Server-Enforced Role Simulation) -->
+  <!-- ============================================================ -->
+  <div id="screen-login" class="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center p-4">
+    <div class="max-w-md w-full bg-white border border-[#E2E8F0] rounded-2xl p-8 shadow-xs">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-10 h-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shadow-xs">
+          <i data-lucide="wallet-cards" class="w-5 h-5 text-indigo-400"></i>
+        </div>
+        <div>
+          <h1 class="font-extrabold text-xl text-slate-900 tracking-tight leading-tight">SpendWise</h1>
+          <span class="text-[10px] text-slate-400 font-mono uppercase tracking-wider">Expense Intelligence</span>
+        </div>
+      </div>
+
+      <h2 class="text-lg font-bold text-slate-900 mb-1">Welcome back</h2>
+      <p class="text-xs text-slate-500 mb-6">Sign in to access your DuckDB ledger and financial assistant.</p>
+
+      <form id="loginForm" onsubmit="handleLogin(event)" class="space-y-4 text-xs">
+        <div>
+          <label class="block text-slate-700 font-semibold mb-1">Email / Identity</label>
+          <div class="relative">
+            <i data-lucide="mail" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none"></i>
+            <input id="loginEmail" type="text" required value="asif.admin@local.internal"
+              class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:bg-white" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-slate-700 font-semibold mb-1">Password</label>
+          <div class="relative">
+            <i data-lucide="lock" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none"></i>
+            <input id="loginPassword" type="password" required value="password123"
+              class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:bg-white" />
+            <button type="button" onclick="togglePasswordVisibility()" class="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600">
+              <i id="passwordToggleIcon" data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-1">
+          <span class="block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-2">Simulate Server Role</span>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="role-btn-admin" onclick="setSimulatedRole('Admin')"
+              class="px-3 py-2 rounded-xl text-left border border-indigo-300 bg-indigo-50/70 text-indigo-900 shadow-2xs font-semibold">
+              <div class="flex items-center justify-between">
+                <span class="text-xs">Admin Role</span>
+                <i data-lucide="shield" class="w-3.5 h-3.5 text-indigo-600"></i>
+              </div>
+              <span class="text-[10px] text-slate-500 block mt-0.5">Full Edit Access</span>
+            </button>
+
+            <button type="button" id="role-btn-viewer" onclick="setSimulatedRole('Viewer')"
+              class="px-3 py-2 rounded-xl text-left border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+              <div class="flex items-center justify-between">
+                <span class="text-xs">Viewer Role</span>
+                <i data-lucide="shield" class="w-3.5 h-3.5 text-emerald-600"></i>
+              </div>
+              <span class="text-[10px] text-slate-400 block mt-0.5">Read-Only Analytics</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="loginSubmitBtn" type="submit"
+          class="w-full mt-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-all shadow-xs flex items-center justify-center gap-2">
+          <span>Sign In as Admin</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SCREEN 2: MAIN DASHBOARD SHELL -->
+  <!-- ============================================================ -->
+  <div id="screen-dashboard" class="min-h-screen flex hidden">
+
+    <!-- Desktop Sidebar -->
+    <aside class="w-64 bg-white border-r border-[#E2E8F0] hidden md:flex flex-col justify-between shrink-0 h-screen sticky top-0 shadow-xs z-20">
+      <div>
+        <div class="p-6 border-b border-slate-100 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shadow-xs">
+              <i data-lucide="wallet-cards" class="w-5 h-5 text-indigo-400"></i>
+            </div>
+            <div>
+              <span class="font-extrabold text-base tracking-tight text-slate-900 block leading-tight">SpendWise</span>
+              <span class="text-[10px] text-slate-400 font-mono tracking-wider uppercase">DuckDB Analytics</span>
+            </div>
+          </div>
+          <span class="px-2 py-0.5 text-[10px] font-mono font-semibold bg-slate-100 text-slate-600 rounded-md border border-slate-200">Local</span>
+        </div>
+
+        <div class="p-4 space-y-1.5">
+          <button id="nav-overview" onclick="switchTab('overview')"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 shadow-2xs transition-all">
+            <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+            <span>Overview</span>
+          </button>
+          <button id="nav-analytics" onclick="switchTab('analytics')"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all">
+            <i data-lucide="line-chart" class="w-4 h-4"></i>
+            <span>Spending Analytics</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4 border-t border-slate-100 bg-slate-50/60">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="userAvatar" class="w-8 h-8 rounded-full bg-slate-200 border border-slate-300 flex items-center justify-center text-slate-700 font-bold text-xs shrink-0">A</div>
+            <div class="truncate">
+              <span id="userNameDisplay" class="text-xs font-bold text-slate-900 block truncate leading-tight">Asif Rahman</span>
+              <span id="userEmailDisplay" class="text-[10px] text-slate-500 font-mono block truncate">asif.admin@local.internal</span>
+            </div>
+          </div>
+          <span id="userRoleBadge" class="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold border shrink-0 bg-indigo-50 text-indigo-700 border-indigo-200">
+            <i data-lucide="shield" class="w-3 h-3"></i>
+            <span id="userRoleText">Admin</span>
+          </span>
+        </div>
+
+        <button onclick="handleLogout()" class="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-red-600 hover:bg-red-50/60 rounded-xl transition-colors">
+          <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      
+      <!-- Top Bar Header -->
+      <header class="h-16 px-4 sm:px-8 border-b border-[#E2E8F0] bg-white/80 backdrop-blur-md sticky top-0 z-30 flex items-center justify-between shadow-2xs">
+        <div class="flex items-center gap-3">
+          <button onclick="toggleMobileMenu()" class="md:hidden p-2 rounded-xl text-slate-500 hover:bg-slate-100">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <div>
+            <h1 id="headerTitle" class="text-base font-bold text-slate-900 leading-tight">Overview</h1>
+            <p id="headerSubtitle" class="text-xs text-slate-500 hidden sm:block">Monthly spending summary and conversational assistant.</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <select id="monthSelector" onchange="onMonthChange(this.value)"
+            class="bg-white border border-slate-200 rounded-xl px-3.5 py-1.5 text-xs font-mono font-semibold text-slate-700 outline-none focus:border-indigo-500 shadow-2xs cursor-pointer">
+            <option value="2026-10" selected>October 2026</option>
+            <option value="2026-09">September 2026</option>
+            <option value="2026-08">August 2026</option>
+          </select>
+
+          <button onclick="triggerDataSync()" title="Synchronize database"
+            class="p-2 rounded-xl text-slate-500 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 transition-colors shadow-2xs">
+            <i id="syncIcon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- Content Container -->
+      <div class="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
+
+        <!-- ============================================================ -->
+        <!-- PAGE 1: OVERVIEW SCREEN (TOTAL SPEND + AI CONVERSATIONAL ASSISTANT) -->
+        <!-- ============================================================ -->
+        <div id="tab-overview" class="space-y-6">
+
+          <!-- Total Monthly Expenses Card -->
+          <div class="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs relative overflow-hidden">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 block mb-1">
+                  Total Expenses This Month (Debits Only)
+                </span>
+                <div class="flex items-baseline gap-3">
+                  <h2 id="overviewTotalSpend" class="text-3xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight font-sans">
+                    ₹0.00
+                  </h2>
+                  <!-- <span id="overviewTxCount" class="text-xs text-slate-400 font-mono font-medium">
+                    (0 transactions logged)
+                  </span> -->
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1 font-mono">Excludes credit card bill payments, salary credits & capital investments</p>
+              </div>
+
+              <div id="overviewTrendPillContainer">
+                <!-- Injected via JavaScript -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Conversational AI Assistant Panel (Google ADK • DuckDB) -->
+          <section class="bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden flex flex-col">
+            <div class="p-4 border-b border-[#E2E8F0] bg-slate-50/50 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shadow-2xs">
+                  <i data-lucide="sparkles" class="w-4 h-4"></i>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h3 class="text-sm font-bold text-slate-900">Ask your expenses</h3>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-100/70 text-indigo-700 font-semibold">
+                      Google ADK • DuckDB
+                    </span>
+                  </div>
+                  <p class="text-[11px] text-slate-500">Query your transactions, merchants, and categories in natural language.</p>
+                </div>
+              </div>
+
+              <button onclick="clearChat()" class="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-slate-500 hover:text-slate-800 rounded-lg border border-slate-200 hover:bg-slate-100 transition-colors">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                <span>New Chat</span>
+              </button>
+            </div>
+
+            <!-- Chat Stream -->
+            <div id="chatMessageArea" class="p-4 max-h-96 min-h-64 overflow-y-auto space-y-4 bg-slate-50/30 text-xs">
+              <div id="chatInitialPrompts" class="py-6 text-center">
+                <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-2 border border-indigo-100">
+                  <i data-lucide="bot" class="w-5 h-5"></i>
+                </div>
+                <p class="text-slate-600 font-medium mb-3">How can I assist you with your finances today?</p>
+                <div class="flex flex-wrap justify-center gap-2 max-w-xl mx-auto">
+                  <button onclick="sendChatMessage('Where did most of my money go this month?')" class="px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-slate-700 text-xs transition-colors shadow-2xs">
+                    Where did most of my money go this month?
+                  </button>
+                  <button onclick="sendChatMessage('Why is Bharat Petroleum marked as Household Expenses?')" class="px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-slate-700 text-xs transition-colors shadow-2xs">
+                    Why is Bharat Petroleum marked as Household Expenses?
+                  </button>
+                  <button onclick="sendChatMessage('Compare my spending with last month.')" class="px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-slate-700 text-xs transition-colors shadow-2xs">
+                    Compare my spending with last month.
+                  </button>
+                  <button onclick="sendChatMessage('Show my top 5 merchants by spending.')" class="px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-slate-700 text-xs transition-colors shadow-2xs">
+                    Show my top 5 merchants by spending.
+                  </button>
+                </div>
+              </div>
+
+              <div id="chatMessagesList" class="space-y-3"></div>
+
+              <div id="agentThinkingIndicator" class="hidden flex gap-2.5 items-center text-slate-500 font-mono text-xs">
+                <div class="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-2xs">
+                  <i data-lucide="bot" class="w-4 h-4"></i>
+                </div>
+                <div class="bg-white border border-slate-200 p-3 rounded-2xl rounded-tl-none flex items-center gap-2 shadow-2xs">
+                  <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-indigo-600"></i>
+                  <span>Executing DuckDB query via Google ADK...</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="p-3 border-t border-[#E2E8F0] bg-white flex items-center gap-2">
+              <input id="chatInput" type="text" placeholder="Ask questions about your transactions, merchants, or trends..."
+                onkeydown="if(event.key === 'Enter') sendChatMessage()"
+                class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 focus:bg-white transition-all font-sans" />
+              <button onclick="sendChatMessage()" class="p-2.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shrink-0 shadow-xs">
+                <i data-lucide="send" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </section>
+
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- PAGE 2: SPENDING ANALYTICS (CATEGORIES + CHART + EDITABLE LEDGER) -->
+        <!-- ============================================================ -->
+        <div id="tab-analytics" class="space-y-6 hidden">
+
+          <!-- Category Breakdown Flash Cards Grid -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 id="categorySectionHeading" class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Category Breakdown (October 2026)
+              </h3>
+              <span class="text-[11px] text-slate-400 font-mono">Click card to filter transactions table below</span>
+            </div>
+            <div id="categoryCardsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <!-- Dynamically populated category cards -->
+            </div>
+          </div>
+
+          <!-- Filter Toolbar -->
+          <div class="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <i data-lucide="filter" class="w-3.5 h-3.5 text-indigo-600"></i>
+                Category Filter:
+              </span>
+              <select id="analyticsCategoryFilter" onchange="onCategoryFilterChange(this.value)"
+                class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500 cursor-pointer">
+                <option value="all">All Categories</option>
+              </select>
+              <button id="clearFilterBtn" onclick="clearCategoryFilter()" class="hidden text-xs text-indigo-600 hover:underline font-semibold font-mono">
+                Reset Filter
+              </button>
+            </div>
+
+            <div class="text-xs font-mono text-slate-500">
+              Active Focus: <strong id="analyticsMonthLabel" class="text-slate-800">October 2026</strong>
+            </div>
+          </div>
+
+          <!-- Month-over-Month Bar Chart -->
+          <div class="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 class="text-base font-bold text-slate-900">Month-over-Month Spending Outflow</h3>
+                <p class="text-xs text-slate-500">Click any bar to scope and load the transactions ledger for that cycle.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+                <span class="text-xs font-mono text-slate-600">Active Month Highlighted</span>
+              </div>
+            </div>
+
+            <div class="h-64 sm:h-72 w-full relative">
+              <canvas id="momBarChart"></canvas>
+            </div>
+          </div>
+
+          <!-- Transaction Ledger Table -->
+          <div class="bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden flex flex-col">
+            <div class="p-4 border-b border-[#E2E8F0] bg-slate-50/50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div>
+                <h4 id="tableHeading" class="text-sm font-bold text-slate-900">Transactions for October 2026</h4>
+                <p id="tableStatsSubtitle" class="text-xs text-slate-500 font-mono">Loading records...</p>
+              </div>
+
+              <div class="flex items-center gap-2.5">
+                <div class="relative">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none"></i>
+                  <input id="tableSearchInput" type="text" placeholder="Search merchant, notes, context..."
+                    oninput="onSearchInput(this.value)"
+                    class="bg-white border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 w-64 font-sans" />
+                </div>
+                <select id="pageSizeSelect" onchange="onPageSizeChange(this.value)"
+                  class="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-700 outline-none focus:border-indigo-500 cursor-pointer">
+                  <option value="10">10 rows</option>
+                  <option value="25">25 rows</option>
+                  <option value="50">50 rows</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto w-full">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                    <th class="py-3 px-4 cursor-pointer hover:text-slate-800" onclick="sortTable('date')">
+                      <div class="flex items-center gap-1"><span>Date</span><i data-lucide="arrow-up-down" class="w-3 h-3"></i></div>
+                    </th>
+                    <th class="py-3 px-4 cursor-pointer hover:text-slate-800" onclick="sortTable('merchantName')">
+                      <div class="flex items-center gap-1"><span>Merchant</span><i data-lucide="arrow-up-down" class="w-3 h-3"></i></div>
+                    </th>
+                    <th class="py-3 px-4 cursor-pointer hover:text-slate-800" onclick="sortTable('category')">
+                      <div class="flex items-center gap-1"><span>Category</span><i data-lucide="arrow-up-down" class="w-3 h-3"></i></div>
+                    </th>
+                    <th class="py-3 px-4">Description &amp; Context</th>
+                    <th class="py-3 px-4 text-right cursor-pointer hover:text-slate-800" onclick="sortTable('amount')">
+                      <div class="flex items-center justify-end gap-1"><span>Amount</span><i data-lucide="arrow-up-down" class="w-3 h-3"></i></div>
+                    </th>
+                    <th id="th-action-col" class="py-3 px-4 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="transactionTableBody" class="divide-y divide-slate-100 text-xs">
+                  <!-- Populated via renderTable() -->
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Pagination Bar -->
+            <div class="p-3 border-t border-[#E2E8F0] bg-white flex items-center justify-between text-xs font-mono text-slate-600">
+              <span id="paginationSummary">Showing 0 to 0 items</span>
+              <div class="flex items-center gap-1">
+                <button id="btnPrevPage" onclick="changePage(-1)"
+                  class="px-3 py-1 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50 transition-colors">Prev</button>
+                <span id="pageNumberDisplay" class="px-2">Page 1</span>
+                <button id="btnNextPage" onclick="changePage(1)"
+                  class="px-3 py-1 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50 transition-colors">Next</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- MODAL: TRANSACTION EDIT & RE-CATEGORIZATION (Admin Only) -->
+  <!-- ============================================================ -->
+  <div id="editModal" class="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
+      <div class="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Modify Record &amp; Categorization</h3>
+          <p id="modalTxId" class="text-[11px] font-mono text-slate-500">ID: tx-000</p>
+        </div>
+        <button onclick="closeEditModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveRecord(event)" class="p-5 space-y-3.5 text-xs">
+        <input type="hidden" id="editTxId" />
+        <input type="hidden" id="editRawInfo" />
+
+        <!-- Scope Selector: Single Override vs Global dim_merchants -->
+        <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+          <span class="block text-[11px] font-bold text-slate-700 mb-1.5 uppercase font-mono tracking-wider">
+            Update Scope
+          </span>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="scope-btn-single" onclick="setModalScope('single')"
+              class="px-2.5 py-1.5 rounded-lg border text-left bg-indigo-600 text-white border-indigo-600 font-semibold shadow-2xs transition-all">
+              <span class="block font-medium">Only This Transaction</span>
+              <span class="block text-[10px] text-indigo-100">e.g. LPG Gas at Petrol pump</span>
+            </button>
+
+            <button type="button" id="scope-btn-global" onclick="setModalScope('global')"
+              class="px-2.5 py-1.5 rounded-lg border text-left bg-white text-slate-700 border-slate-200 hover:bg-slate-100 transition-all">
+              <span class="block font-medium">All Similar Records</span>
+              <span class="block text-[10px] text-slate-400">Updates dim_merchants default</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">Merchant / Payee</label>
+          <input id="editMerchant" type="text" required
+            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">Category</label>
+          <select id="editCategory" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500">
+            <!-- Dynamically populated categories -->
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">Context Notes &amp; Comments</label>
+          <input id="editComments" type="text" placeholder="e.g. Cooking gas refill, purchase of washing machine"
+            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 placeholder:text-slate-400" />
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+          <button type="button" onclick="closeEditModal()" class="px-3.5 py-2 text-slate-600 hover:text-slate-900 rounded-xl font-medium">
+            Cancel
+          </button>
+          <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-700 transition-colors shadow-xs">
+            <i data-lucide="check" class="w-4 h-4"></i>
+            <span>Save Record</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Application Logic -->
+  <script src="app.js"></script>
+</body>
+</html>

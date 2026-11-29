@@ -2,6 +2,7 @@ import dagster as dg
 from dagster import Failure
 from dagster_duckdb import DuckDBResource
 import os
+import math
 from pathlib import Path
 from dotenv import load_dotenv
 import numpy as np
@@ -11,6 +12,8 @@ from dg_fin_tracker.defs.resources import db_res
 from dg_fin_tracker.defs.fetch_emails import *
 from dg_fin_tracker.defs.process_emails import *
 from dg_fin_tracker.defs.duckdb_load import *
+from dg_fin_tracker.defs.llm_functions import *
+from dg_fin_tracker.defs.merchant_extractor import *
 import shutil
 from datetime import datetime, timedelta
 import json
@@ -57,8 +60,31 @@ bank_daily_partitions = dg.MultiPartitionsDefinition(
     }
 )
 
+
 @dg.asset(partitions_def=bank_daily_partitions)
-def get_last_processed(context: dg.AssetExecutionContext, duckdb: DuckDBResource):
+def initialize_tables(context: dg.AssetExecutionContext, duckdb: DuckDBResource):
+    """Initialize Database Tables"""
+    partition_keys = context.partition_key.keys_by_dimension
+    bank_name = partition_keys["bank"]
+    target_date = partition_keys["date"]
+
+    table_list = ["transactions_refined","merchant_category_mapping","transaction_review_queue"]
+    for table in table_list:
+        context.log.info(f"Creating {table}")
+        initialize_ddb_tables(context, duckdb, EXTERNAL_SCHEMA, table)
+
+
+    
+    return dg.Output(
+        value=None,
+        metadata={
+            "bank": None,
+            "table_created": "Yes"
+        }
+    )  
+
+@dg.asset(partitions_def=bank_daily_partitions)
+def get_last_processed(context: dg.AssetExecutionContext, initialize_tables, duckdb: DuckDBResource):
     partition_keys = context.partition_key.keys_by_dimension
     bank_name = partition_keys["bank"]
     target_date = partition_keys["date"]
@@ -85,6 +111,26 @@ def get_last_processed(context: dg.AssetExecutionContext, duckdb: DuckDBResource
                 "last_date_found": "No data"
             }
         )
+
+# Asset check
+@dg.asset_check(partitions_def=bank_daily_partitions, asset=get_last_processed, blocking=True)
+def get_last_processed_check(context: dg.AssetCheckExecutionContext, duckdb: DuckDBResource) -> dg.AssetCheckResult:
+    partition_keys = context.partition_key.keys_by_dimension
+    bank_name = partition_keys["bank"]
+    target_date = partition_keys["date"]
+
+    with duckdb.get_connection() as conn:
+        query = f"SELECT COUNT(*) FROM transactions_external WHERE bank='{bank_name}'"
+        row_count = conn.execute(query).fetchone()[0]
+
+    if(row_count == 0):
+        return dg.AssetCheckResult(
+            passed=False, metadata={"message": "Last Processed check failed"}
+        )
+    return dg.AssetCheckResult(
+        passed=True,metadata={"message" : "Last Processed passed"}
+    )
+
 
 @dg.asset(partitions_def=bank_daily_partitions)
 def fetch_emails(context: dg.AssetExecutionContext,get_last_processed):
@@ -185,38 +231,36 @@ def load_into_duckdb(context: dg.AssetExecutionContext, process_email: list, duc
     )
 
 @dg.asset(partitions_def=bank_daily_partitions)
-def create_refined_table(context: dg.AssetExecutionContext, load_into_duckdb, duckdb: DuckDBResource):
-    """Create refined table for a specific bank partition."""
+def update_empty_transaction_dates(context: dg.AssetExecutionContext, load_into_duckdb, duckdb: DuckDBResource):
+    """Fix empty transaction dates and update back into external table"""
+    
     partition_keys = context.partition_key.keys_by_dimension
     bank_name = partition_keys["bank"]
     target_date = partition_keys["date"]
 
-    context.log.info(f"Creating refined table")
-    
-    refined_table_name = "transactions_refined"
-    create_refined(context, duckdb, EXTERNAL_SCHEMA, refined_table_name)
+    count_records = update_null_txn_dates(context, duckdb, bank_name)
     
     return dg.Output(
-        value=refined_table_name,
+        value=True,
         metadata={
-            "bank": None,
-            "refined_table": refined_table_name
+            "bank": bank_name,
+            "records_updated": count_records
         }
-    )   
+    )
+
+ 
 
 @dg.asset(partitions_def=bank_daily_partitions)
-def load_into_refined_regex_extractions(context: dg.AssetExecutionContext, create_refined_table: str, duckdb: DuckDBResource):
+def load_into_refined_regex_extractions(context: dg.AssetExecutionContext, update_empty_transaction_dates, duckdb: DuckDBResource):
     """Load data from external to refined based on regex extractions for a specific bank partition."""
     partition_keys = context.partition_key.keys_by_dimension
     bank_name = partition_keys["bank"]
     target_date = partition_keys["date"]
 
     context.log.info(f"Loading refined data for bank {bank_name} for date {target_date} based on regex extractions")
+
     
-    external_table_name = "transactions_external"
-    refined_table_name = create_refined_table
-    
-    records_loaded = load_refined_from_regex(context, duckdb, external_table_name, refined_table_name, bank_name,target_date)
+    records_loaded = load_refined_from_regex(context, duckdb, bank_name,target_date)
     
     return dg.Output(
         value=True,
@@ -249,7 +293,7 @@ def load_into_refined_regex_extractions(context: dg.AssetExecutionContext, creat
 #         }
 #     )
 @dg.asset(partitions_def=bank_daily_partitions)
-def get_records_from_ingestion(context: dg.AssetExecutionContext, create_refined_table, duckdb: DuckDBResource):
+def get_records_from_ingestion(context: dg.AssetExecutionContext, update_empty_transaction_dates, duckdb: DuckDBResource):
     """Get records from ingestion table for a specific bank partition."""
     partition_keys = context.partition_key.keys_by_dimension
     bank_name = partition_keys["bank"]
@@ -257,8 +301,7 @@ def get_records_from_ingestion(context: dg.AssetExecutionContext, create_refined
 
     context.log.info(f"Getting records from ingestion table for bank {bank_name} for date {target_date}")
     
-    ingestion_table_name = "transactions_external"
-    records = get_raw_records(context, duckdb, ingestion_table_name, bank_name,target_date)
+    records = get_raw_records(context, duckdb, bank_name,target_date)
     
     return dg.Output(
         value=records,
@@ -307,3 +350,263 @@ def load_into_refined_table(context: dg.AssetExecutionContext, llm_call_process_
             "records_loaded": records_loaded
         }
     )
+
+@dg.asset(partitions_def=bank_daily_partitions)
+def get_transactions_from_merchant_extraction(context: dg.AssetExecutionContext, duckdb: DuckDBResource, load_into_refined_table, load_into_refined_regex_extractions):
+    partition_keys = context.partition_key.keys_by_dimension
+    bank_name = partition_keys['bank']
+    target_date = partition_keys['date']
+
+    sql = f"""SELECT * FROM transactions_refined WHERE extracted_merchant IS NULL  AND extraction_confidence IS NULL and extraction_status IS NULL AND bank = '{bank_name}';"""
+    context.log.info(sql)
+    with duckdb.get_connection() as conn:
+        df = conn.execute(sql).df()
+    email_count = int(df['email_message_id'].count())
+    context.log.info(f"Message ids to be updated: {df}")
+    if email_count == 0 : 
+        return dg.Output(
+            value = None,
+            metadata={
+                'bank' : bank_name,
+                'record_count' : email_count
+            }
+        )
+    else:
+        return dg.Output(
+            value = df,
+            metadata={
+                'bank': bank_name,
+                'record_count' : email_count
+            }
+        )    
+@dg.asset(partitions_def=bank_daily_partitions)
+def llm_extract_merchant(context: dg.AssetExecutionContext, get_transactions_from_merchant_extraction):
+    
+    records = get_transactions_from_merchant_extraction
+    # No records returned by upstream asset
+    if records is None or records.empty:
+        context.log.info("No transactions found for merchant extraction")
+
+        return dg.Output(
+            value=None,
+            metadata={
+                "bank": None,
+                "record_count": 0
+            }
+        )
+
+    context.log.info(
+        f"Transactions received for merchant extraction: {len(records)}"
+    )
+
+    # Drop columns except message ID and info
+    records = records.drop(
+        [
+            "bank",
+            "category",
+            "sub_type",
+            "amount",
+            "extracted_via",
+            "load_date",
+            "audit_input_tokens",
+            "audit_output_tokens",
+            "audit_tokens_per_second",
+            "spend_category",
+            "spend_category_filled_via",
+            "extracted_merchant",
+            "extraction_confidence",
+            "extraction_status"
+        ],
+        axis=1
+    )
+
+    context.log.info(f"Columns passed to LLM: {records.columns.tolist()}")
+
+    with open(
+        PROMPTS_PATH + "merchant_extraction.txt",
+        "r"
+    ) as f:
+        merchant_extraction_prompt = f.read()
+
+    results = []
+
+    for _, row in records.iterrows():
+
+        message_id = row["email_message_id"]
+
+        # Skip missing message IDs
+        if pd.isna(message_id):
+            context.log.warning(
+                "Skipping record with missing email_message_id"
+            )
+            continue
+
+        try:
+            response = merchant_extraction(
+                context,
+                merchant_extraction_prompt,
+                row["email_body"]
+            )
+
+            context.log.info(response)
+
+            response["message_id"] = message_id
+
+            results.append(response)
+
+        except Exception as e:
+            context.log.error(
+                f"Merchant extraction failed for "
+                f"message_id={message_id}: {e}"
+            )
+
+            # Continue processing remaining records
+            continue
+
+    # No successful LLM responses
+    if not results:
+        context.log.warning(
+            "No successful merchant extraction results"
+        )
+
+        return dg.Output(
+            value=None,
+            metadata={
+                "bank": None,
+                "record_count": 0
+            }
+        )
+
+    df = pd.DataFrame(results)
+
+    context.log.info(
+        f"Merchant extraction completed: {len(df)} results"
+    )
+
+    context.log.info(df)
+
+    return dg.Output(
+        value=df,
+        metadata={
+            "bank": None,
+            "record_count": len(df)
+        }
+    )
+@dg.asset(partitions_def=bank_daily_partitions)
+def update_extracted_merchant(context: dg.AssetExecutionContext, duckdb: DuckDBResource, llm_extract_merchant):
+    results = llm_extract_merchant
+    context.log.info(results)
+
+
+    if(results is None or results.empty or results['merchant'].isna().all()):
+        context.log.info("No values to be updated")
+        return dg.Output(
+            value=None,
+            metadata={
+                'bank' : None,
+                'record_count': 0
+            }
+        )
+    else:
+        context.log.info(results.head())
+        with duckdb.get_connection() as conn:
+            for index, row in results.iterrows():
+
+                try:
+                    context.log.info(f"entity_type value = {repr(row['entity_type'])}, "f"type = {type(row['entity_type'])}")
+                    conn.execute("""UPDATE transactions_refined SET extracted_merchant = ?, extraction_confidence = ?, extraction_status=? , entity_type=? WHERE email_message_id=?""",[row['merchant'],row['confidence'], row['response_type'],  row['entity_type'], row['message_id']])
+                    context.log.info(f"Updated message : {row['message_id']}")
+                    check = conn.execute("""
+                        SELECT extracted_merchant,
+                            extraction_confidence,
+                            extraction_status,
+                            entity_type
+                        FROM transactions_refined
+                        WHERE email_message_id = ?
+                    """, [row['message_id']]).fetchone()
+
+                    context.log.info(f"AFTER UPDATE: {check}")
+                except Exception as e:
+                    context.log.error(
+                        f"Error updating {row['message_id']}: {e}"
+                    )
+
+        return dg.Output(
+            value=None,
+            metadata={
+                'bank' : None,
+                'record_count': int(results['message_id'].count())
+            }
+        )
+
+@dg.asset(partitions_def=bank_daily_partitions)
+def update_dim_merchant(context: dg.AssetExecutionContext, duckdb: DuckDBResource, update_extracted_merchant):
+
+    extract_unseen_query = """
+    SELECT DISTINCT tr.info 
+    FROM transactions_refined tr
+    LEFT JOIN dim_merchants dm ON tr.info = dm.raw_info
+    WHERE tr.info IS NOT NULL 
+      AND TRIM(tr.info) != ''
+      AND dm.raw_info IS NULL;
+    """
+
+    context.log.info(f"Running update for dim_merchant using query: {extract_unseen_query}")
+    with duckdb.get_connection() as conn:
+        unseen_rec = conn.execute(extract_unseen_query).fetchall()
+
+        if unseen_rec:
+            records_to_insert = []
+            for (raw_str, ) in unseen_rec:
+                rec = extract_merchant_records(raw_str)
+                records_to_insert.append((
+                    rec["raw_info"],
+                    rec["canonical_name"],
+                    rec["cleaned_name"],
+                    rec["primary_category"],
+                    rec["expense_type"],
+                    rec["is_verified"],
+                    rec["updated_at"],
+                    rec["comments"],
+                ))
+
+            conn.executemany(
+                """
+                INSERT INTO dim_merchants (
+                    raw_info,
+                    canonical_name,
+                    cleaned_name,
+                    primary_category,
+                    expense_type,
+                    is_verified,
+                    updated_at,
+                    "comments"
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+                records_to_insert,
+            )
+
+        
+# @dg.asset(partitions_def=bank_daily_partitions)
+# def copy_to_reporting_db(context: dg.AssetExecutionContext, duckdb: DuckDBResource, update_extracted_merchant):
+#     context.log.info("Creating refined table in reporting database")
+
+#     sql = """
+#     ATTACH 
+#     """
+#     with duckdb.get_connection() as conn:
+#         try:
+#             conn.execute("ATTACH 'D:/projects/project-quacktrack/data/duck_db/reporting_expenses.db' AS tgt_db;")
+#             conn.execute("ATTACH 'D:/projects/project-quacktrack/data/duck_db/expenses_transactions.db' AS src_db;")
+#             conn.execute("CREATE OR REPLACE TABLE tgt_db.main.ref_transactions AS SELECT * FROM src_db.main.transactions_refined;")
+#             context.log.info("Table Updated/Created")
+#         except Exception as e:
+#             context.log.error(e)
+#     return dg.Output(
+#         value=None,
+#         metadata={
+#             'bank' : None,
+#             'record_count': None
+#         }
+#     )

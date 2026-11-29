@@ -6,7 +6,15 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "bs4>=0.0.2",
+    "dagster>=1.12.19",
+    "dagster-dg-cli>=1.12.19",
+    "dagster-duckdb>=0.28.19",
+    "dagster-webserver>=1.12.19",
     "duckdb>=1.4.4",
+    "google-genai>=1.62.0",
+    "ipykernel>=7.2.0",
+    "make>=0.1.6.post2",
+    "ollama>=0.6.1",
     "pandas>=3.0.0",
     "python-dotenv>=1.2.1",
 ]

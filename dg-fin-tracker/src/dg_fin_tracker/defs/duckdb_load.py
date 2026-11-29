@@ -74,17 +74,17 @@ def load_into_external(context,file_path,duckdb, EXTERNAL_SCHEMA, target_date):
 
 
 
-def create_refined(context,duckdb, EXTERNAL_SCHEMA, table_name):
+def initialize_ddb_tables(context,duckdb, EXTERNAL_SCHEMA, table_name):
     with duckdb.get_connection() as conn:
-        with open(f"{EXTERNAL_SCHEMA}/refined_schema.txt") as f:
+        with open(f"{EXTERNAL_SCHEMA}/{table_name}.txt") as f:
             schema = f.read()
 
         # Create table if not exists
-        context.log.info(f"Creating refined table if not exists with schema: {schema}")
+        context.log.info(f"Creating {table_name} table if not exists with schema: {schema}")
         conn.execute(f"CREATE TABLE IF NOT EXISTS {table_name}({schema})")
 
 
-def load_refined_from_regex(context,duckdb, external_table_name, refined_table_name, bank_name, target_date=None):
+def load_refined_from_regex(context,duckdb, bank_name, target_date=None):
     #Define iterations
     cnt = 0
 
@@ -104,7 +104,7 @@ def load_refined_from_regex(context,duckdb, external_table_name, refined_table_n
     keys = ['BANK', 'CATEGORY', 'SUB_TYPE', 'AMOUNT', 'INFO']
 
     with duckdb.get_connection() as conn:
-        context.log.info(f"Fetching records from {external_table_name}")
+        context.log.info(f"Fetching records from transactions_external")
 
         sql_with_date = f"""select
                 distinct 
@@ -112,7 +112,7 @@ def load_refined_from_regex(context,duckdb, external_table_name, refined_table_n
                 bank,
                 transaction_details_from_plain,
                 transaction_detail_extracted_regex
-                from {external_table_name}
+                from transactions_external
                 where bank='{bank_name}' AND ingestion_date = '{target_date}' AND transaction_detail_extracted_regex is not null
                 and transaction_detail_extracted_regex != 'pattern mismatch' AND email_message_id NOT IN (SELECT DISTINCT email_message_id FROM transactions_refined WHERE bank = '{bank_name}');"""
         sql_full_load = f"""select
@@ -121,7 +121,7 @@ def load_refined_from_regex(context,duckdb, external_table_name, refined_table_n
                 bank,
                 transaction_details_from_plain,
                 transaction_detail_extracted_regex
-                from {external_table_name}
+                from transactions_external
                 where bank='{bank_name}' AND transaction_detail_extracted_regex is not null
                 and transaction_detail_extracted_regex != 'pattern mismatch' AND email_message_id NOT IN (SELECT DISTINCT email_message_id FROM transactions_refined WHERE bank = '{bank_name}');"""        
         
@@ -193,7 +193,7 @@ def load_refined_from_regex(context,duckdb, external_table_name, refined_table_n
             try:
                 conn.execute(
                     f"""
-                    INSERT INTO {refined_table_name} (email_message_id, bank, email_body, category, sub_type, amount, info, extracted_via, load_date)
+                    INSERT INTO transactions_refined (email_message_id, bank, email_body, category, sub_type, amount, info, extracted_via, load_date)
                     (SELECT message_id, bank, email, category, sub_type, amount, info, ? AS extracted_via, ? AS load_date 
                     FROM df)
                     """,
@@ -350,7 +350,7 @@ def load_refined_from_llm(context,duckdb, external_table_name, refined_table_nam
             return e
 
 
-def get_raw_records(context, duckdb, external_table_name, bank_name, target_date=None):
+def get_raw_records(context, duckdb, bank_name, target_date=None):
     query_filter = f"ingestion_date = '{target_date}'" if target_date else "1=1"
     
     sql = f"""
@@ -359,14 +359,14 @@ def get_raw_records(context, duckdb, external_table_name, bank_name, target_date
             bank, 
             transaction_details_from_plain,
             transaction_detail_extracted_regex
-        FROM {external_table_name}
+        FROM transactions_external
         WHERE bank='{bank_name}' 
         AND ({query_filter})
         AND (transaction_detail_extracted_regex IS NULL OR transaction_detail_extracted_regex = 'pattern mismatch') AND email_message_id NOT IN (SELECT DISTINCT email_message_id FROM transactions_refined WHERE bank = '{bank_name}');
     """
     
     with duckdb.get_connection() as conn:
-        context.log.info(f"Fetching records from {external_table_name}")
+        context.log.info(f"Fetching records from transactions_external")
         context.log.info(f"Executing SQL: {sql}")
         df_raw = conn.execute(sql).df() # DuckDB can return a df directly
     
@@ -479,3 +479,56 @@ def load_refined_table(context, duckdb, df_refined, refined_table_name):
             context.log.error(f"Failed to load refined data: {e}")
             raise e
 # archive_files(base_path, archive_path)
+
+
+def update_null_txn_dates(context, duckdb, bank_name):
+    def extract_date(email_date):
+        """Extract and parse date from email header."""
+        if not email_date or not isinstance(email_date, str):
+            return None
+
+        # Remove leading/trailing whitespace and timezone abbreviations
+        email_date = re.sub(r"\s*\([A-Z]{3,4}\)\s*$", "", email_date.strip())
+
+        date_formats = [
+            "%a, %d %b %Y %H:%M:%S %z",  # Fri, 17 Nov 2023 08:20:43 +0530
+            "%d %b %Y %H:%M:%S %z",      # 17 Nov 2023 08:20:43 +0530
+        ]
+
+        if "GMT" in email_date:
+            email_date = email_date.replace(" GMT", " +0000")
+
+        for fmt in date_formats:
+            try:
+                return datetime.strptime(email_date, fmt)
+            except ValueError:
+                continue
+
+        context.log.error(
+            f"Failed to parse date with any available format: {email_date}"
+        )
+        return None
+
+    sql = f"""
+    SELECT DISTINCT email_message_id, email_Date, transaction_datetime
+            FROM transactions_external
+            WHERE transaction_datetime IS NULL and bank = '{bank_name}' order by ingestion_date DESC;
+    """
+    context.log.info(sql)
+    context.log.info(f"Fetching records for bank: {bank_name}")
+    with duckdb.get_connection() as conn:
+        df = conn.execute(sql).df()
+    
+    empty_count = str(df['email_Date'].count())
+    context.log.info(f"Records found: {empty_count}")
+    df['transaction_datetime'] = df['email_Date'].apply(extract_date)
+    with duckdb.get_connection() as conn:
+        for index,row in df.iterrows():
+            try:
+                conn.execute("""
+                UPDATE transactions_external SET transaction_datetime = ? WHERE bank = ? AND email_message_id = ?""",[row['transaction_datetime'], bank_name, row['email_message_id']])
+                context.log.info(f"Updated message : {row['email_message_id']}")
+            except:
+                context.log.error("error")
+    
+    return empty_count

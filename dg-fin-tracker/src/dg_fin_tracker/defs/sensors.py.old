@@ -1,0 +1,36 @@
+import smtplib
+from email.message import EmailMessage
+from dagster import run_status_sensor, DagsterRunStatus, SensorEvaluationContext, DefaultSensorStatus
+import os
+
+GMAIL_USER = os.getenv("GMAIL_USER")
+GMAIL_APP_PASSWORD = os.getenv("GMAIL_APP_PASSWORD")
+
+
+# 1. Helper function to send the actual email
+def send_email_alert(subject, body):
+    msg = EmailMessage()
+    msg.set_content(body)
+    msg['Subject'] = subject
+    msg['From'] = "alerts@quacktrack.local"
+    msg['To'] = GMAIL_USER
+
+    # For local testing, you can use a Gmail App Password
+    # or a local SMTP test server like MailHog
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+        server.send_message(msg)
+
+# 2. The Dagster Sensor
+@run_status_sensor(run_status=DagsterRunStatus.FAILURE, default_status=DefaultSensorStatus.RUNNING)
+def my_email_failure_sensor(context: SensorEvaluationContext):
+    # Extract metadata about the failed run
+    run_id = context.dagster_run.run_id
+    job_name = context.dagster_run.job_name
+    error_msg = context.failure_event.message if context.failure_event else "Unknown Error"
+
+    subject = f"🚨 Dagster Job Failed: {job_name}"
+    body = f"Run ID: {run_id}\nJob: {job_name}\n\nError Details:\n{error_msg}"
+    
+    send_email_alert(subject, body)
